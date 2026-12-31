@@ -412,6 +412,15 @@ router.post('/submit', auth, validateLeaderboardEntry, async (req, res) => {
                     entryCount: updatedLeaderboard.entryCount,
                 });
             }
+            // Send push notification to the entry submitter
+            const pushPayload = {
+                title: 'New Entry Submitted',
+                body: `Your entry "${entry.name}" has been submitted to the leaderboard`,
+                type: 'entry_submitted',
+                entryId: entry._id,
+                leaderboardId: leaderboardId,
+            };
+            sendPushNotification(req.user, pushPayload);
         }
 
         res.status(201).json(entry);
@@ -436,12 +445,25 @@ router.put('/edit/:id', auth, validateObjectId(), validateLeaderboardEntryEdit, 
         const Leaderboard = require('../models/LeaderboardCollection');
         const leaderboard = await Leaderboard.findById(entry.leaderboardId);
         if (!leaderboard) return res.status(404).json({ message: 'Leaderboard not found' });
+        if (!leaderboard.isLive) return res.status(403).json({ message: 'This leaderboard is currently closed for edits' });
+
+        // Enforce field-level disabled settings from leaderboard configuration
+        // Fields disabled in leaderboard settings cannot be edited
+        if (leaderboard.fields?.cgpa === false && cgpa !== undefined) {
+            return res.status(400).json({ message: 'CGPA field is disabled for this leaderboard' });
+        }
+        if (leaderboard.fields?.sgpa === false && sgpa !== undefined) {
+            return res.status(400).json({ message: 'SGPA field is disabled for this leaderboard' });
+        }
+        if (leaderboard.fields?.marks === false && marks !== undefined) {
+            return res.status(400).json({ message: 'Marks field is disabled for this leaderboard' });
+        }
 
         if (name !== undefined) entry.name = String(name).trim().slice(0, 100);
         if (cgpa !== undefined) entry.cgpa = parseFloat(cgpa);
         if (sgpa !== undefined) entry.sgpa = parseFloat(sgpa);
         if (marks !== undefined) {
-            entry.marks = (marks !== null) ? parseFloat(marks) : null;
+            entry.marks = (marks !== null && !Number.isNaN(Number(marks))) ? parseFloat(marks) : null;
         }
         const rankingPayload = buildEntryRankingPayload(leaderboard, {
             cgpa: entry.cgpa,
@@ -484,6 +506,19 @@ router.delete('/delete/:id', auth, async (req, res) => {
 
         if (!isOwner && !isCreator) {
             return res.status(403).json({ message: 'Not authorized to delete this entry' });
+        }
+
+        // Send push notification to the entry owner before deletion
+        const pushPayload = {
+            title: 'Entry Removed',
+            message: 'Your entry has been removed from the leaderboard',
+            type: 'entry_deleted',
+            entryId: entry._id,
+            leaderboardId: leaderboardId,
+        };
+        const entryOwner = await User.findById(entry.userId).select('pushSubscriptions');
+        if (entryOwner && entryOwner.pushSubscriptions) {
+            sendPushNotification(entryOwner, pushPayload);
         }
 
         await LeaderboardEntry.findByIdAndDelete(req.params.id);
@@ -575,6 +610,18 @@ router.post('/react/:id', auth, async (req, res) => {
                 entryId: updatedEntry._id,
                 target: `/lb/${lb?.slug || ''}`
             });
+            // Also send push notification to the card owner
+            const pushPayload = {
+                title: 'New Reaction',
+                message: `${user?.displayName || 'Someone'} liked your card!`,
+                type: 'heart',
+                entryId: updatedEntry._id,
+                leaderboardId: String(updatedEntry.leaderboardId),
+            };
+            const cardUser = await User.findById(updatedEntry.userId).select('pushSubscriptions');
+            if (cardUser && cardUser.pushSubscriptions) {
+                sendPushNotification(cardUser, pushPayload);
+            }
         }
 
         res.json({ hearts: updatedEntry.likedBy.length, isLiked, dislikes: updatedEntry.dislikedBy.length });
@@ -639,6 +686,18 @@ router.post('/dislike/:id', auth, async (req, res) => {
                 entryId: updatedEntry._id,
                 target: `/lb/${lb?.slug || ''}`
             });
+            // Also send push notification to the card owner
+            const pushPayload = {
+                title: 'New Reaction',
+                message: `${user?.displayName || 'Someone'} disliked your card.`,
+                type: 'thumbs-down',
+                entryId: updatedEntry._id,
+                leaderboardId: String(updatedEntry.leaderboardId),
+            };
+            const cardUser = await User.findById(updatedEntry.userId).select('pushSubscriptions');
+            if (cardUser && cardUser.pushSubscriptions) {
+                sendPushNotification(cardUser, pushPayload);
+            }
         }
 
         res.json({ hearts: updatedEntry.likedBy.length, dislikes: updatedEntry.dislikedBy.length, isDisliked });
