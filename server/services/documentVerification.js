@@ -368,9 +368,29 @@ async function extractDocumentData({ buffer, mimeType, documentType }) {
 }
 
 async function reviewVerification({ leaderboard, idCard, gradeCard, comparison }) {
+    // LLM review is not available; fall back to name/university match logic
+    const nameMatch = idCard?.fullName && gradeCard?.fullName
+        && String(idCard.fullName).trim().toLowerCase() === String(gradeCard.fullName).trim().toLowerCase();
+    const universityMatch = idCard?.universityName && gradeCard?.universityName
+        && String(idCard.universityName).trim().toLowerCase() === String(gradeCard.universityName).trim().toLowerCase();
+
+    let suggestedDecision = 'rejected';
+    let confidence = 0;
+
+    if (nameMatch && universityMatch) {
+        suggestedDecision = 'accepted';
+        confidence = 0.8;
+    } else if (nameMatch) {
+        suggestedDecision = 'needs_review';
+        confidence = 0.5;
+    }
+
     return {
-        model: null,
-        result: null,
+        model: 'name-match-fallback',
+        result: {
+            suggestedDecision,
+            confidence,
+        },
     };
 }
 

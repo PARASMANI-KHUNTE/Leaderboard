@@ -1,6 +1,9 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const Leaderboard = require('../models/LeaderboardCollection');
+const { User } = require('../models/User');
+const { getRedisClient, getVersion, cacheGet } = require('../config/redis');
 const jwt = require('jsonwebtoken');
 const { buildEntryRankingPayload } = require('../utils/ranking');
 
@@ -91,8 +94,24 @@ router.get('/', async (req, res) => {
         let topEntriesByBoard = {};
         if (lbIdsWithEntries.length > 0) {
             try {
+                const redisClient = await getRedisClient().catch(() => null);
+                const bannedUserIds = await (async () => {
+                    if (redisClient) {
+                        try {
+                            const banVersion = await getVersion(redisClient, 'lb:ban:version');
+                            const cacheKey = `lb:banned_ids:v:${banVersion}`;
+                            const cached = await cacheGet(redisClient, cacheKey);
+                            if (Array.isArray(cached)) {
+                                return cached.map((id) => new mongoose.Types.ObjectId(id));
+                            }
+                        } catch {}
+                    }
+                    const bannedUsers = await User.find({ isBanned: true }).select('_id').lean();
+                    return bannedUsers.map((u) => u._id);
+                })();
+
                 const topEntries = await LeaderboardEntry.aggregate([
-                    { $match: { leaderboardId: { $in: lbIdsWithEntries } } },
+                    { $match: { leaderboardId: { $in: lbIdsWithEntries }, userId: { $nin: bannedUserIds }, verificationStatus: { $nin: ['rejected'] } } },
                     { $sort: { rankingScore: -1, createdAt: 1 } },
                     {
                         $group: {
