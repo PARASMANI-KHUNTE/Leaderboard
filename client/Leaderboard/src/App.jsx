@@ -97,6 +97,16 @@ const AuthProvider = ({ children }) => {
   }, []);
 
   const fetchProfile = React.useCallback(async () => {
+    const token = localStorage.getItem('token');
+    if (!token) {
+      delete axios.defaults.headers.common['Authorization'];
+      setUser(null);
+      setLoading(false);
+      return;
+    }
+
+    axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+
     try {
       const res = await axios.get(`${API_URL}/auth/profile`);
       setUser(res.data);
